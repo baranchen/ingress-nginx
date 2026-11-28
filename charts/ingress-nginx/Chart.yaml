@@ -1,8 +1,6 @@
 annotations:
   artifacthub.io/changes: |
-    - Upgrade NGINX from 1.30.7 to 1.30.8 (security fix: CVE-2026-132779)
-    - Default controller image now pulled from ghcr.io/baranchen/ingress-nginx
-    - Admission webhook certgen image moved to ghcr.io/baranchen/ingress-nginx (digest pin removed)
+    - "Upgrade NGINX from 1.30.7 to 1.30.8 (security fix: CVE-2026-132779)"
   artifacthub.io/prerelease: "false"
 apiVersion: v2
 appVersion: 1.30.8
