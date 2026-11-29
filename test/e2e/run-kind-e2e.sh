@@ -111,5 +111,17 @@ echo "[dev-env] copying docker images to cluster..."
 
 kind load docker-image --name="${KIND_CLUSTER_NAME}" --nodes="${KIND_WORKERS}" nginx-ingress-controller:e2e
 kind load docker-image --name="${KIND_CLUSTER_NAME}" --nodes="${KIND_WORKERS}" "${REGISTRY}"/controller:"${TAG}"
+# Some e2e backends are plain NGINX pods running the base image itself under its
+# NGINX_BASE reference (framework.NGINXDeployment -> GetNginxBaseImage). In CI that image
+# is built locally and shipped in the image cache, and the kind nodes have no registry
+# credentials, so it must be loaded into the cluster here; otherwise those pods sit in
+# ImagePullBackOff and the suite times out in framework.WaitForEndpoints.
+# These pods carry no nodeSelector, so load the image on every node, not only the workers.
+if docker image inspect "${NGINX_BASE_IMAGE}" >/dev/null 2>&1; then
+  KIND_ALL_NODES=$(kind get nodes --name="${KIND_CLUSTER_NAME}" | awk '{printf (NR>1?",":"") $1}')
+  kind load docker-image --name="${KIND_CLUSTER_NAME}" --nodes="${KIND_ALL_NODES}" "${NGINX_BASE_IMAGE}"
+else
+  echo "[dev-env] base image ${NGINX_BASE_IMAGE} not present locally; helper pods will pull it from the registry"
+fi
 echo "[dev-env] running e2e tests..."
 make -C "${DIR}"/../../ e2e-test

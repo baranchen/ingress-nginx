@@ -90,6 +90,13 @@ echo "[dev-env] copying docker images to cluster..."
 
 kind load docker-image --name="${KIND_CLUSTER_NAME}" --nodes=${KIND_WORKERS} ${REGISTRY}/controller:${TAG}
 
+# Some e2e backends are plain NGINX pods running the base image under its NGINX_BASE reference
+# (see run-kind-e2e.sh for the reasoning). Load it on every node when it is available locally.
+if docker image inspect "${NGINX_BASE_IMAGE}" >/dev/null 2>&1; then
+  KIND_ALL_NODES=$(kind get nodes --name="${KIND_CLUSTER_NAME}" | awk '{printf (NR>1?",":"") $1}')
+  kind load docker-image --name="${KIND_CLUSTER_NAME}" --nodes="${KIND_ALL_NODES}" "${NGINX_BASE_IMAGE}"
+fi
+
 if [ "${SKIP_CERT_MANAGER_CREATION:-false}" = "false" ]; then
   echo "[dev-env] deploying cert-manager..."
 

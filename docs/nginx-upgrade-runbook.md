@@ -61,7 +61,19 @@ helm unittest charts/ingress-nginx        # 必须 140/140
 helm lint charts/ingress-nginx
 ~/go/bin/helm-docs --chart-search-root charts && git diff --exit-code charts/ingress-nginx/README.md
 bash -n images/nginx/rootfs/build.sh
+sh ci/ah-lint.sh                          # artifacthub 注解校验;到 GitHub 需要代理时加 HTTPS_PROXY=
 ```
+
+`ci/ah-lint.sh` 在 Docker 里跑与 CI 同版本的 `ah lint`,退出码原样返回,可以放进 `&&` 链。
+v1.30.8 的教训:`Chart.yaml` 的 `artifacthub.io/changes` 里含 `:` 等字符必须整行加引号,
+helm lint / helm unittest 都不查这个,只有 `ah lint` 查。写法示例:
+
+```yaml
+  artifacthub.io/changes: |
+    - "Upgrade NGINX from 1.30.7 to 1.30.8 (security fix: CVE-2026-132779)"
+```
+
+这一栏只写**本次**的变更,不要把上一版的两三行留下来。
 
 两项硬门禁(必须脚本核对,不靠目视):
 
@@ -91,9 +103,13 @@ push main 会自动触发 build-images.yaml(上次实测 1 小时 43 分)、CI �
 
 三个 workflow 都要结束:「CI」「Build and Push Images」「Chart」(后者只做 lint)。
 CI 里做 helm-docs 漂移检查的是「Chart / Lint」job 的 Check docs 步骤(不是「Verify Doc generation」)。
-CI 的 `Build` job 把基镜像写死成 `registry.k8s.io/...`:基镜像步骤被跳过而下一步照常执行时,
-就会报 `registry.k8s.io/ingress-nginx/nginx:...: not found`。改动命中 `images/nginx/**` 时两步都会执行。
-红了就停下来报告,先看「Build NGINX Base image」是 success 还是 skipped/failure,连同日志一起给出,不要改 workflow。
+
+基镜像在 CI 内部的流转(2026-11 修复):`Build` job 本地构建基镜像后,直接用 `NGINX_BASE` 里的
+完整引用名打 tag,并把它一并存进 `docker.tar.gz`;e2e 脚本再把它 `kind load` 进集群。
+所以 e2e 的辅助 Pod 用的是 CI 自己刚构建的基镜像,**不依赖 GHCR 上是否已发布**,升级的首次 push 就能跑完整 CI。
+基镜像步骤没执行时(只改 Go/chart 的 push),`Build` job 会 `docker pull` 已发布的 `NGINX_BASE`。
+
+红了就停下来报告,先看「Build NGINX Base image」是 success 还是 skipped/failure,连同日志一起给出。
 
 ```bash
 gh run list --branch main --limit 5
@@ -111,6 +127,28 @@ docker run --rm --platform linux/amd64 --entrypoint /nginx-ingress-controller \
 在 kind 集群用新镜像装 chart,Pod ready 后访问一个测试 Ingress。
 有条件再加 HTTPS 后端的大请求体和大响应各一次,对照 `$OLD`(看传输完成、无 502/504、worker CPU 无空转)。
 做不了就明确记录"冒烟未做"。
+
+v1.30.8 冒烟踩过的坑,每一条都花了半小时以上,照下面做可以避开:
+
+| 坑 | 规避 |
+|---|---|
+| 两套 chart 都用默认 IngressClass `nginx`,互相抢 Ingress | 每套独立的 `ingressClass` + `ingressClassResource.name` + `controllerValue` |
+| `configuration-snippet` 注解被 controller 拒绝(`allow-snippet-annotations: false`),**整个 Ingress 被丢弃**,不生成 server 块,请求落进默认 server(大体 413、其余 404) | 不要用 snippet。后端 SNI 用 `proxy-ssl-server-name: "true"` + `proxy-ssl-name` |
+| Ingress 规则没写 `host`,带 IP 的 Host 头不匹配,同样落到默认 server | 规则写 `host:`,客户端请求带 `-H "Host: …"` |
+| kind 的 hostPort 绑在**节点容器**的 netns,macOS 宿主机 `curl 127.0.0.1:端口` 连不上(`http=000`) | 客户端从另一个不跑被测组件的节点内发起(`docker exec <node> curl …`),目标写 controller 所在节点的 InternalIP |
+| 默认 `hostPort.ports.https` 设成 `0` 无效,Helm 把 `0` 当空值回退到 443,两套冲突 | 给每套一个真实的独立端口 |
+| 镜像有 `root`/`alias` 指令(`00_drop-alias-root.patch` 刻意移除),不能当静态文件服务器 | 后端用 `content_by_lua` 分块输出 |
+| 容器内 BusyBox `wget` 不认 `no_proxy`,访问 `127.0.0.1` 被 Docker 注入的 `HTTP(S)_PROXY` 送到代理,回 502 | 用 `curl --noproxy '*'` |
+| 多架构镜像只拉了一个平台就 `kind load`,报 `ctr: content digest … not found` | 先把 amd64 和 arm64 两个平台都 `docker pull --platform`,再 load |
+| 用 `jsonpath items[0]` 取 Pod,`rollout restart` 后拿到的是正在终止的旧 Pod,工具文件拷错地方 | 只选 Ready 的 Pod:`--field-selector=status.phase=Running` + `.items[?(@.status.containerStatuses[0].ready)]` |
+| 在 `kubectl exec … sh -c '…'` 里嵌套 awk/引号读 `/proc`,多层转义后静默返回空,CPU 读数恒为 0 | 把读取脚本写成文件 `kubectl cp` 进 Pod 再 `sh /tmp/x.sh` |
+| 判断 Ingress 是否被接管时 grep `server_name xxx`,实际生成的是带引号的 `server_name "xxx" ;` | grep `## start server xxx`,或直接发请求看 access log 的 `upstream_addr` |
+
+判定"通过"前先核对测量本身:controller 的 CPU 不可能是 0.000,access log 的请求数不能是空,
+传输耗时和字节数要对得上。这些数字看着"太完美"时,先怀疑测量工具。
+
+冒烟结束后清理:`kind delete cluster`(匿名卷随集群释放)、本地 `smoke-*` tag、`kindest/node` 镜像、
+`kind` 网络、kubeconfig 里的 kind context。注意 `kind create` 会把 `kubectl` 当前 context 切走,删集群后留空。
 
 ### 6. 验证全部通过后,才在通过的那个 commit 上打 tag
 

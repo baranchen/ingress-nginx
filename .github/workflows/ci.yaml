@@ -180,8 +180,13 @@ jobs:
         if: |
           needs.changes.outputs.baseimage == 'true'
         run: |
+            # Tag the freshly built base image with the exact reference the rest of CI uses
+            # (NGINX_BASE), so that the controller build, the e2e helper pods and the image
+            # cache all resolve the same local image. Never hardcode another registry here:
+            # the e2e suite pulls its helper pods by NGINX_BASE_IMAGE (see run-e2e-suite.sh).
             export TAG=$(cat images/nginx/TAG)
-            cd images/nginx/rootfs && docker buildx build --platform=${{ env.PLATFORMS }} --load -t registry.k8s.io/ingress-nginx/nginx:${TAG} .
+            export NGINX_BASE=$(cat NGINX_BASE)
+            cd images/nginx/rootfs && docker buildx build --platform=${{ env.PLATFORMS }} --load -t "${NGINX_BASE}" .
 
       - name: Build images
         env:
@@ -190,12 +195,21 @@ jobs:
           REGISTRY: ingress-controller
         run: |
           echo "building images..."
-          export TAGNGINX=$(cat images/nginx/TAG)
-          make BASE_IMAGE=registry.k8s.io/ingress-nginx/nginx:${TAGNGINX} clean-image build image image-chroot
+          export NGINX_BASE=$(cat NGINX_BASE)
+          # When the base image was not rebuilt in this run (baseimage filter not matched),
+          # pull the published one so that the build below and the e2e jobs use a base image
+          # that actually exists locally instead of failing on a hardcoded registry.k8s.io ref.
+          if ! docker image inspect "${NGINX_BASE}" >/dev/null 2>&1; then
+            echo "base image ${NGINX_BASE} not built in this run, pulling..."
+            docker pull --platform=${{ env.PLATFORMS }} "${NGINX_BASE}"
+          fi
+          # BASE_IMAGE defaults to $(shell cat NGINX_BASE) in the Makefile; pass nothing.
+          make clean-image build image image-chroot
           make -C test/e2e-image image
 
           echo "creating images cache..."
           docker save \
+            "${NGINX_BASE}" \
             nginx-ingress-controller:e2e \
             ingress-controller/controller:1.0.0-dev \
             ingress-controller/controller-chroot:1.0.0-dev \
