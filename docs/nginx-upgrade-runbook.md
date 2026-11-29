@@ -107,7 +107,12 @@ CI 里做 helm-docs 漂移检查的是「Chart / Lint」job 的 Check docs 步�
 基镜像在 CI 内部的流转(2026-11 修复):`Build` job 本地构建基镜像后,直接用 `NGINX_BASE` 里的
 完整引用名打 tag,并把它一并存进 `docker.tar.gz`;e2e 脚本再把它 `kind load` 进集群。
 所以 e2e 的辅助 Pod 用的是 CI 自己刚构建的基镜像,**不依赖 GHCR 上是否已发布**,升级的首次 push 就能跑完整 CI。
-基镜像步骤没执行时(只改 Go/chart 的 push),`Build` job 会 `docker pull` 已发布的 `NGINX_BASE`。
+基镜像步骤没执行时(只改 Go/chart 的 push),`Build` job 会拉取已发布的 `NGINX_BASE`。
+
+存进缓存的基镜像必须是**单平台**形态。多架构引用只拉了一个平台时,`docker save` / `kind load` 会报
+`ctr: content digest …: not found`(ctr 用 `--all-platforms` 导入,去找缺失的另一个架构)。
+所以拉取时要先解析出 `$PLATFORMS` 的**平台 digest**,再按那个 digest `docker pull`,而不是按 tag/索引拉。
+`imagetools inspect --format` 里用的是 Go 结构体字段名(首字母大写):`.Platform.OS`、`.Platform.Architecture`、`.Digest`。
 
 红了就停下来报告,先看「Build NGINX Base image」是 success 还是 skipped/failure,连同日志一起给出。
 

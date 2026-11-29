@@ -196,14 +196,39 @@ jobs:
         run: |
           echo "building images..."
           export NGINX_BASE=$(cat NGINX_BASE)
-          # When the base image was not rebuilt in this run (baseimage filter not matched),
-          # pull the published one so that the build below and the e2e jobs use a base image
-          # that actually exists locally instead of failing on a hardcoded registry.k8s.io ref.
-          if ! docker image inspect "${NGINX_BASE}" >/dev/null 2>&1; then
-            echo "base image ${NGINX_BASE} not built in this run, pulling..."
-            docker pull --platform=${{ env.PLATFORMS }} "${NGINX_BASE}"
-          fi
           # BASE_IMAGE defaults to $(shell cat NGINX_BASE) in the Makefile; pass nothing.
+          #
+          # The base image must end up in docker.tar.gz as a SINGLE-platform image. A multi-arch
+          # reference with only one platform present fails `docker save` / `kind load` with
+          # "content digest <other-arch>: not found" (ctr imports with --all-platforms).
+          #
+          # Two cases:
+          #  - built above in this run by `buildx --load`: already single-platform, nothing to do
+          #    (and it is NOT on the registry yet on the first push of an upgrade, so never
+          #    query the registry for it);
+          #  - not built in this run: pull the published image BY its $PLATFORMS platform digest,
+          #    then tag it as ${NGINX_BASE}; the saved form is then single-platform.
+          if docker image inspect "${NGINX_BASE}" >/dev/null 2>&1; then
+            echo "base image ${NGINX_BASE} was built in this run"
+          else
+            # Resolve the $PLATFORMS platform digest first, then pull BY THAT DIGEST: the local
+            # image then is the single-platform manifest itself (not the multi-arch index), so
+            # `docker save` emits a single-platform tar. Pulling the tag/index instead and
+            # retagging does not work - the local image id is the index digest and the platform
+            # digest is unknown to the local store.
+            # Field names are Go struct fields (capitalised), not the JSON keys.
+            BASE_PLATFORM_DIGEST=$(docker buildx imagetools inspect "${NGINX_BASE}" \
+              --format '{{range .Manifest.Manifests}}{{if eq (printf "%s/%s" .Platform.OS .Platform.Architecture) "${{ env.PLATFORMS }}"}}{{.Digest}}{{end}}{{end}}')
+            # exactly one "sha256:<64 hex>" match; anything else (none, or several concatenated) is an error
+            if ! echo "${BASE_PLATFORM_DIGEST}" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
+              echo "cannot resolve a single ${{ env.PLATFORMS }} digest for ${NGINX_BASE}, got: '${BASE_PLATFORM_DIGEST}'"; exit 1
+            fi
+            echo "base image ${NGINX_BASE} not built in this run; pulling ${{ env.PLATFORMS }} platform digest ${BASE_PLATFORM_DIGEST}"
+            docker pull --platform=${{ env.PLATFORMS }} "${NGINX_BASE%@*}@${BASE_PLATFORM_DIGEST}"
+            # reference under the name the controller build and the e2e pods use
+            REPO="${NGINX_BASE%@*}"; docker tag "${REPO}@${BASE_PLATFORM_DIGEST}" "${NGINX_BASE}"
+          fi
+
           make clean-image build image image-chroot
           make -C test/e2e-image image
 
@@ -214,6 +239,7 @@ jobs:
             ingress-controller/controller:1.0.0-dev \
             ingress-controller/controller-chroot:1.0.0-dev \
             | gzip > docker.tar.gz
+          echo "base image in docker (expect linux/${{ env.PLATFORMS }}): $(docker image inspect "${NGINX_BASE}" --format '{{.Os}}/{{.Architecture}}')"
 
       - name: cache
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
