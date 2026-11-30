@@ -5,3 +5,4 @@ charts/*
 *.json
 *.db
 *.go
+*.mmdb

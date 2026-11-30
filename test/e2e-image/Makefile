@@ -15,6 +15,11 @@ image:
 	# TODO: avoid manual copy
 	cp -R $(DIR)/../../test/e2e/settings/ocsp/* .
 
+	# GeoIP2 test database, so the Geoip2 settings tests do not download it from GitHub at
+	# run time (unreachable GitHub made those tests - and with --fail-fast the whole e2e
+	# job - fail for reasons unrelated to the change under test).
+	cp $(DIR)/../../test/e2e/settings/geoip2/GeoLite2-Country-Test.mmdb .
+
 	docker build \
 		--build-arg E2E_BASE_IMAGE=$(E2E_BASE_IMAGE) \
 		--tag nginx-ingress-controller:e2e .

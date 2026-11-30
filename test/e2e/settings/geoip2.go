@@ -18,8 +18,12 @@ package settings
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -31,7 +35,46 @@ import (
 	"k8s.io/ingress-nginx/test/e2e/framework"
 )
 
-const testdataURL = "https://github.com/maxmind/MaxMind-DB/blob/5a0be1c0320490b8e4379dbd5295a18a648ff156/test-data/GeoLite2-Country-Test.mmdb?raw=true"
+// The GeoIP2 database used by the test is shipped inside the e2e image instead of being
+// downloaded from GitHub at run time (test/e2e-image/Makefile copies it next to the other
+// test assets, the same way the OCSP fixtures are shipped). Downloading made the test fail
+// whenever GitHub was slow or unreachable from the CI runners, which turned the e2e jobs red
+// for reasons unrelated to the change under test.
+//
+// Source: https://github.com/maxmind/MaxMind-DB/blob/5a0be1c0320490b8e4379dbd5295a18a648ff156/test-data/GeoLite2-Country-Test.mmdb
+// (CC BY-SA 3.0, see geoip2/README.md). Fetched once and pinned by the SHA256 below.
+const (
+	geoip2TestdataFile = "GeoLite2-Country-Test.mmdb"
+	//nolint:gosec // not a credential: checksum of a public test fixture
+	geoip2TestdataSHA256 = "cc6a453212072806d86d7f530eac0ed1aefdafb81eab13297fa21cd9457693f5"
+)
+
+// installGeoIP2DatabaseInIngressPod copies the bundled test database into the ingress
+// controller pod at the given path. The content travels base64-encoded through `kubectl exec`
+// (both images ship base64 and sha256sum) so that no ConfigMap, volume or registry is needed,
+// and it is verified against geoip2TestdataSHA256 on both ends.
+func installGeoIP2DatabaseInIngressPod(f *framework.Framework, path string) error {
+	data, err := os.ReadFile(geoip2TestdataFile)
+	if err != nil {
+		return fmt.Errorf("reading bundled %s (is it copied into the e2e image by test/e2e-image/Makefile?): %w", geoip2TestdataFile, err)
+	}
+	sum := sha256.Sum256(data)
+	if got := hex.EncodeToString(sum[:]); got != geoip2TestdataSHA256 {
+		return fmt.Errorf("bundled %s has unexpected sha256 %s, want %s", geoip2TestdataFile, got, geoip2TestdataSHA256)
+	}
+
+	// base64 has no characters that are special to sh, so a single-quoted argument is safe.
+	encoded := base64.StdEncoding.EncodeToString(data)
+	out, err := f.ExecIngressPod(fmt.Sprintf(`sh -c "mkdir -p '%s' && printf %%s '%s' | base64 -d > '%s' && sha256sum '%s'"`,
+		filepath.Dir(path), encoded, path, path))
+	if err != nil {
+		return fmt.Errorf("writing %s into the ingress pod: %w (output: %s)", path, err, out)
+	}
+	if !strings.Contains(out, geoip2TestdataSHA256) {
+		return fmt.Errorf("%s written into the ingress pod but its sha256 does not match: %q", path, out)
+	}
+	return nil
+}
 
 var _ = framework.DescribeSetting("Geoip2", func() {
 	f := framework.NewDefaultFramework("geoip2")
@@ -55,9 +98,9 @@ var _ = framework.DescribeSetting("Geoip2", func() {
 		assert.Nil(ginkgo.GinkgoT(), err, "updating ingress controller deployment flags")
 
 		filename := fmt.Sprintf("/etc/ingress-controller/geoip/%s.mmdb", edition)
-		exec, err := f.ExecIngressPod(fmt.Sprintf(`sh -c "mkdir -p '%s' && wget -O '%s' '%s' 2>&1"`, filepath.Dir(filename), filename, testdataURL))
-		framework.Logf(exec)
-		assert.Nil(ginkgo.GinkgoT(), err, fmt.Sprintln("error downloading test geoip2 db", filename))
+		// Shipped with the e2e image rather than downloaded; see the comment on geoip2TestdataFile.
+		err = installGeoIP2DatabaseInIngressPod(f, filename)
+		assert.Nil(ginkgo.GinkgoT(), err, fmt.Sprintln("error installing test geoip2 db", filename))
 
 		f.UpdateNginxConfigMapData("use-geoip2", "true")
 		f.WaitForNginxConfiguration(
@@ -132,9 +175,9 @@ var _ = framework.DescribeSetting("Geoip2", func() {
 		assert.Nil(ginkgo.GinkgoT(), err, "updating ingress controller deployment flags")
 
 		filename := fmt.Sprintf("/etc/ingress-controller/geoip/%s.mmdb", edition)
-		exec, err := f.ExecIngressPod(fmt.Sprintf(`sh -c "mkdir -p '%s' && wget -O '%s' '%s' 2>&1"`, filepath.Dir(filename), filename, testdataURL))
-		framework.Logf(exec)
-		assert.Nil(ginkgo.GinkgoT(), err, fmt.Sprintln("error downloading test geoip2 db", filename))
+		// Shipped with the e2e image rather than downloaded; see the comment on geoip2TestdataFile.
+		err = installGeoIP2DatabaseInIngressPod(f, filename)
+		assert.Nil(ginkgo.GinkgoT(), err, fmt.Sprintln("error installing test geoip2 db", filename))
 
 		f.SetNginxConfigMapData(map[string]string{
 			"use-geoip2":                   "true",
