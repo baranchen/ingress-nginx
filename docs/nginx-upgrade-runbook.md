@@ -138,7 +138,7 @@ v1.30.8 冒烟踩过的坑,每一条都花了半小时以上,照下面做可以�
 | 坑 | 规避 |
 |---|---|
 | 两套 chart 都用默认 IngressClass `nginx`,互相抢 Ingress | 每套独立的 `ingressClass` + `ingressClassResource.name` + `controllerValue` |
-| `configuration-snippet` 注解被 controller 拒绝(`allow-snippet-annotations: false`),**整个 Ingress 被丢弃**,不生成 server 块,请求落进默认 server(大体 413、其余 404) | 不要用 snippet。后端 SNI 用 `proxy-ssl-server-name: "true"` + `proxy-ssl-name` |
+| `configuration-snippet` 注解被 controller 拒绝(`allow-snippet-annotations: false`),**整个 Ingress 被丢弃**,不生成 server 块,请求落进默认 server(大体 413、其余 404) | 不要用 snippet。HTTPS 后端用 `proxy-ssl-*` 这一组官方注解,它们**不能单用**,完整配方见下一张表的第一行 |
 | Ingress 规则没写 `host`,带 IP 的 Host 头不匹配,同样落到默认 server | 规则写 `host:`,客户端请求带 `-H "Host: …"` |
 | kind 的 hostPort 绑在**节点容器**的 netns,macOS 宿主机 `curl 127.0.0.1:端口` 连不上(`http=000`) | 客户端从另一个不跑被测组件的节点内发起(`docker exec <node> curl …`),目标写 controller 所在节点的 InternalIP |
 | 默认 `hostPort.ports.https` 设成 `0` 无效,Helm 把 `0` 当空值回退到 443,两套冲突 | 给每套一个真实的独立端口 |
@@ -149,11 +149,22 @@ v1.30.8 冒烟踩过的坑,每一条都花了半小时以上,照下面做可以�
 | 在 `kubectl exec … sh -c '…'` 里嵌套 awk/引号读 `/proc`,多层转义后静默返回空,CPU 读数恒为 0 | 把读取脚本写成文件 `kubectl cp` 进 Pod 再 `sh /tmp/x.sh` |
 | 判断 Ingress 是否被接管时 grep `server_name xxx`,实际生成的是带引号的 `server_name "xxx" ;` | grep `## start server xxx`,或直接发请求看 access log 的 `upstream_addr` |
 
+v1.30.9 冒烟又踩到(或核实出)的几条,接在上表之后:
+
+| 坑 | 规避 |
+|---|---|
+| **HTTPS 后端的 SNI / 证书校验**:`proxy-ssl-*` 注解在本实现里**不能单用**。没有 `proxy-ssl-secret` 时 parser 直接返回空配置(`proxyssl/main.go` 的 `Parse` 开头),`proxy-ssl-server-name`、`proxy-ssl-name` 根本不会被读取;server 级的模板还把这两条指令嵌在"有 CA 且 `proxy_ssl_name` 非空"的条件里。所以只写 `proxy-ssl-server-name` + `proxy-ssl-name` 时后端 TLS 配置**一条都不会生成**,且不报错 | 五个注解一起上,冒烟实测生效的配方:`backend-protocol: "HTTPS"` + `proxy-ssl-secret: "<ns>/<secret>"`(Secret 里要有 `ca.crt`)+ `proxy-ssl-verify: "on"` + `proxy-ssl-name: "<与后端证书 SAN 匹配的名字>"` + `proxy-ssl-server-name: "on"`。`proxy-ssl-name` 既是证书校验用的名字(必须匹配 SAN,否则 `verify on` 时握手失败),也是通过 SNI 发给后端的名字;`proxy-ssl-server-name` 负责真的把 SNI 发出去,后端有多个证书时靠它选证书。取值只认 `"on"`/`"off"`,写 `"true"` 会静默回落成 `off`。验证:生成的配置里应出现 `proxy_ssl_verify on` 与 `proxy_ssl_server_name on` |
+| 滚动升级需要先起新 Pod,**且所有可调度节点的目标端口都已被占用**时,`helm upgrade` 换镜像会调度死锁:新 Pod 抢不到 hostPort 一直 Pending,旧 Pod 又等新 Pod ready 才退。单副本 + hostPort 本身并不足以触发——冒烟当时是用 nodeSelector 把 controller 限制到了唯一的 ingress 节点,才凑齐这个条件 | 先看 `kubectl describe pod` 的调度事件。有其它可调度节点时新 Pod 会落在那里,不需要动旧 Pod;确实没有时手动 `kubectl delete pod` 旧 Pod,或冒烟环境临时去掉 hostPort / 放宽 nodeSelector |
+| controller 默认 access log 是**纯文本**格式(`log-format-escape-json` 默认 `false`),按 JSON 字段名 grep(如 `upstream_addr`)恒为 0,容易误判成"没有请求" | 要看字段时先确认 log-format 配置再 grep。纯文本行从右往左依次是 `req_id`、`upstream_status`、`upstream_response_time`、`upstream_response_length`、`upstream_addr`。想换成 JSON 时**两个键要一起设,且都放在 Helm values 的 `controller.config` 层级下**(`controller.config.log-format-escape-json` / `controller.config.log-format-upstream`;它们是 controller ConfigMap 的键,经 chart 透传):`log-format-escape-json: "true"` 只给 `log_format` 加 `escape=json`(仅转义变量值),格式串仍是默认的纯文本;必须同时把 `log-format-upstream` 设成 JSON 格式串(示例见 `docs/user-guide/nginx-configuration/configmap.md` 的 `log-format-upstream` 一节,按需补上 `upstream_addr` 等字段)。两个键若写在 values 顶层,渲染出的 ConfigMap 里**一个日志键都没有**,而 `helm lint` 照样通过,不会有任何提示。注意数值型的 `upstream_*` 字段在"没有上游"的请求上为空,要加引号,否则输出 `":,"` 不是合法 JSON;格式串含逗号,用 values 文件传,不要用 `helm --set`(逗号会被当分隔符吃掉) |
+
 判定"通过"前先核对测量本身:controller 的 CPU 不可能是 0.000,access log 的请求数不能是空,
 传输耗时和字节数要对得上。这些数字看着"太完美"时,先怀疑测量工具。
 
-冒烟结束后清理:`kind delete cluster`(匿名卷随集群释放)、本地 `smoke-*` tag、`kindest/node` 镜像、
-`kind` 网络、kubeconfig 里的 kind context。注意 `kind create` 会把 `kubectl` 当前 context 切走,删集群后留空。
+冒烟结束后清理:`kind delete cluster`(匿名卷随集群释放)、`kindest/node` 镜像、`kind` 网络、kubeconfig 里的 kind context。
+注意 `kind create` 会把 `kubectl` 当前 context 切走,删集群后留空。
+想省掉这步恢复,建集群时用 `kind create cluster --kubeconfig <临时文件>`,集群的 context 就写进该文件,`~/.kube/config` 全程不动;
+后续 `kubectl` 用 `KUBECONFIG=<临时文件>` 指过去,收尾时把该文件一并删掉。
+流程里并不创建本地 `smoke-*` tag(镜像直接用 GHCR 上的版本 tag),收尾时确认 `docker images` 无残留即可。
 
 ### 6. 验证全部通过后,才在通过的那个 commit 上打 tag
 
@@ -167,9 +178,13 @@ git tag v$NEW && git push github v$NEW && git push gitlab v$NEW
 
 ```bash
 # 前置:docker login reg.yondervision.com.cn:8081
+# 访问 GHCR 慢或挂起时先设代理(端口按本机实际)。buildx CLI 不继承 Docker daemon 的内建代理,
+# 所以 daemon pull 很快不代表这个脚本也快:v1.30.9 发布实测不带代理时 CLI 直连挂起 20 分钟以上,
+# 带上代理后三个镜像 75 秒复制完。Harbor 流量脚本会自动并入 no_proxy,不用额外配置。
+export HTTPS_PROXY=http://127.0.0.1:7890
 TAG=v$NEW WITH_LATEST=0 sh ci/publish-harbor.sh
 # 只发版本 tag,不移动 latest;latest 与对外发布时间由负责人决定
-# 幂等可重跑;自动验证双架构;~20 秒
+# 幂等可重跑;自动验证双架构;镜像已在 Harbor 时约 30 秒,首次分发约 1-2 分钟
 ```
 
 需要回拨时:`TAG=v$OLD sh ci/publish-harbor.sh`。
