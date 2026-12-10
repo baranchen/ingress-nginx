@@ -13,7 +13,8 @@ If you discover a security vulnerability, please report it privately:
 
 | Version | Supported |
 | ------- | --------- |
-| v1.30.8 | Yes       |
+| v1.30.9 | Yes       |
+| v1.30.8 | No (CVE-2026-137663, CVE-2026-141128, CVE-2026-141132, CVE-2026-141133, CVE-2026-141135, CVE-2026-141138) |
 | v1.30.7 | No (CVE-2026-132779) |
 
 ## Response Time

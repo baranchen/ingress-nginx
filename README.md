@@ -5,7 +5,7 @@
 ### Community-Maintained Fork
 
 [![GitHub Release](https://img.shields.io/github/v/release/baranchen/ingress-nginx?style=for-the-badge&label=Release&color=blue)](https://github.com/baranchen/ingress-nginx/releases)
-[![NGINX](https://img.shields.io/badge/NGINX-1.30.8-green?style=for-the-badge&logo=nginx&logoColor=white)](https://nginx.org/)
+[![NGINX](https://img.shields.io/badge/NGINX-1.30.9-green?style=for-the-badge&logo=nginx&logoColor=white)](https://nginx.org/)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg?style=for-the-badge)](LICENSE)
 [![Kubernetes](https://img.shields.io/badge/Kubernetes-1.33%20%7C%201.34%20%7C%201.35-blue?style=for-the-badge&logo=kubernetes&logoColor=white)](https://kubernetes.io/)
 
@@ -21,9 +21,9 @@
 
 ## What's Changed
 
-| | Upstream (v1.15.1) | This Fork (v1.30.8) |
+| | Upstream (v1.15.1) | This Fork (v1.30.9) |
 |---|---|---|
-| **NGINX** | 1.27.1 | **1.30.8** (stable) |
+| **NGINX** | 1.27.1 | **1.30.9** (stable) |
 | **OpenSSL** | 3.5.x | 3.5.6 |
 | **CVE-2025-23419** | Backported patch | Fixed upstream (1.27.4+) |
 
@@ -31,12 +31,18 @@
 
 ## Security Fixes
 
-### NGINX (upgraded from 1.27.1, currently 1.30.8)
+### NGINX (upgraded from 1.27.1, currently 1.30.9)
 
 > Entries from 1.30.7 onward use the official NGINX security advisory severity (major → High, medium → Medium, minor → Low). Earlier entries reflect the CVSS/advisory assessment at the time they were recorded.
 
 | CVE | Severity | Description |
 |-----|----------|-------------|
+| **CVE-2026-137663** | Medium (NGINX official) | Use-after-free when a subrequest was created while discarding the request body, allowing an unauthenticated attacker to restart a worker process (fixed in 1.30.9). The default configuration is not affected; deployments that enable the `mirror-*` or `auth-url` (external auth) annotations on an Ingress are affected. |
+| **CVE-2026-141128** | Medium (NGINX official) | Segmentation fault with TLS 1.3 when a connection switched to the keepalive state with a pending write operation, allowing an unauthenticated attacker to restart a worker process (fixed in 1.30.9). TLS is the default configuration, so default deployments are theoretically affected, but the trigger needs a specific timing; plain-HTTP-only listeners are not affected. |
+| **CVE-2026-141132** | Medium (NGINX official) | Buffer overflow with `underscores_in_headers` while proxying a specially crafted request to FastCGI, SCGI or uwsgi backends (fixed in 1.30.9). The default configuration is not affected (`enable-underscores-in-headers: false`); it also needs a FastCGI backend (`backend-protocol: "FCGI"`). |
+| **CVE-2026-141133** | Medium (NGINX official) | Uninitialized worker memory disclosed via `$document_root` when `root` or `alias` use variables that might contain null characters (fixed in 1.30.9). Not affected: this fork's `00_drop-alias-root.patch` removes the `root`/`alias` directives from the build, so they cannot be configured at all (upstream is affected only when `root`/`alias` use variables that might contain null characters). |
+| **CVE-2026-141135** | Medium (NGINX official) | Use-after-free with HTTP/3 when OCSP stapling (`ssl_stapling`) or client-certificate OCSP validation (`ssl_ocsp`) is enabled (fixed in 1.30.9). Not a default code path: the controller template enables neither HTTP/3 nor those directives. |
+| **CVE-2026-141138** | Medium (NGINX official) | Buffer overflow while processing a specially crafted mp4 file with `ngx_http_mp4_module` (fixed in 1.30.9). Not affected: this fork does not compile `ngx_http_mp4_module`. |
 | **CVE-2026-132779** | Medium (NGINX official) | Excessive CPU usage in TLS 1.3 with `ssl_early_data` (fixed in 1.30.8). The default configuration is not affected (`ssl-early-data: false`); deployments that enable it via ConfigMap, `http-snippet` or `server-snippet` are affected — disable the directive to mitigate. |
 | **CVE-2026-42945** | Critical | Heap buffer overflow in `ngx_http_rewrite_module` (NGINX Rift) |
 | **CVE-2026-15176** | Critical (9.2) | Heap buffer overflow when the request URI is changed by `rewrite` and then mapped to a file path via `alias` (fixed in 1.30.6) |
@@ -79,7 +85,7 @@
 
 ```bash
 helm install ingress-nginx oci://ghcr.io/baranchen/ingress-nginx/charts/ingress-nginx \
-  --set controller.image.tag=v1.30.8
+  --set controller.image.tag=v1.30.9
 ```
 
 > **Note:** Helm chart OCI publishing is not yet available.
@@ -87,7 +93,7 @@ helm install ingress-nginx oci://ghcr.io/baranchen/ingress-nginx/charts/ingress-
 > ```bash
 > helm install ingress-nginx charts/ingress-nginx \
 >   --set controller.image.registry=ghcr.io/baranchen/ingress-nginx \
->   --set controller.image.tag=v1.30.8
+>   --set controller.image.tag=v1.30.9
 > ```
 
 ### Using kubectl
@@ -105,20 +111,20 @@ cd ingress-nginx
 # Build nginx base image
 cd images/nginx
 docker buildx build --platform linux/amd64,linux/arm64 rootfs \
-  --tag your-registry/ingress-nginx/nginx:v1.30.8 --push
+  --tag your-registry/ingress-nginx/nginx:v1.30.9 --push
 
 # Build controller
 cd ../..
-make REGISTRY=your-registry TAG=v1.30.8 release
+make REGISTRY=your-registry TAG=v1.30.9 release
 ```
 
 ## Supported Versions
 
 | Ingress-NGINX | Kubernetes | NGINX | Alpine | Helm Chart |
 |---|---|---|---|---|
-| **v1.30.8** | 1.35, 1.34, 1.33 | 1.30.8 | 3.23.3 | — |
+| **v1.30.9** | 1.35, 1.34, 1.33 | 1.30.9 | 3.23.3 | — |
 
-## NGINX Upgrade Highlights (1.27.1 → 1.30.8)
+## NGINX Upgrade Highlights (1.27.1 → 1.30.9)
 
 - **1.27.2** — SSL certificate caching, `ssl_session_log` directive
 - **1.27.3** — Upstream server `resolve` parameter, resolver in upstream blocks
@@ -132,7 +138,8 @@ make REGISTRY=your-registry TAG=v1.30.8 release
 - **1.30.5** — CVE-2026-90439 fix (HTTP/3); always ignore QUIC transport parameters during SSL handshake
 - **1.30.6** — CVE-2026-15176 / CVE-2026-93479 / CVE-2026-95101 / CVE-2026-97629 / CVE-2026-97205 fixes (alias+rewrite overflow, string expression overflow, HTTP/3 request body injection, TLS session ticket forgery, AIO+SSI use-after-free)
 - **1.30.7** — CVE-2026-125283 / CVE-2026-123007 / CVE-2026-123633 / CVE-2026-121810 / CVE-2026-123634 / CVE-2026-118899 / CVE-2026-120967 / CVE-2026-123640 fixes (try_files+alias overflow, HTTP/2 flow control, HTTP/2 & HTTP/3 worker_connections UAF, resolver UAF, SSL request-body endless loop, stream SSL verify & ssl_preread ClientHello)
-- **1.30.8** — CVE-2026-132779 fix (excessive CPU usage with `ssl_early_data`); bugfix for CPU hogging with SSL connections to backends — latest stable
+- **1.30.8** — CVE-2026-132779 fix (excessive CPU usage with `ssl_early_data`); bugfix for CPU hogging with SSL connections to backends
+- **1.30.9** — CVE-2026-137663 / CVE-2026-141128 / CVE-2026-141132 / CVE-2026-141133 / CVE-2026-141135 / CVE-2026-141138 fixes (subrequest use-after-free while discarding the request body, TLS 1.3 keepalive segfault, `underscores_in_headers` buffer overflow with FastCGI/SCGI/uwsgi backends, `$document_root` memory disclosure, HTTP/3 + OCSP use-after-free, mp4 module buffer overflow) — latest stable
 
 ## Usage Warning
 
@@ -204,9 +211,9 @@ Do not file public issues for security vulnerabilities.
 
 ## 与上游的差异
 
-| | 上游 (v1.15.1) | 本分支 (v1.30.8) |
+| | 上游 (v1.15.1) | 本分支 (v1.30.9) |
 |---|---|---|
-| **NGINX** | 1.27.1 | **1.30.8** (stable) |
+| **NGINX** | 1.27.1 | **1.30.9** (stable) |
 | **OpenSSL** | 3.5.x | 3.5.6 |
 | **CVE-2025-23419** | 回移补丁 | 已在上游修复 (1.27.4+) |
 
@@ -214,12 +221,18 @@ Do not file public issues for security vulnerabilities.
 
 ## 安全修复
 
-### NGINX（从 1.27.1 升级，当前 1.30.8）
+### NGINX（从 1.27.1 升级，当前 1.30.9）
 
 > 1.30.7 起的条目按 NGINX 官方安全通告的严重程度换算（major→高，medium→中，minor→低）；更早条目为当时的 CVSS/通告评估。
 
 | CVE | 严重程度 | 描述 |
 |-----|----------|------|
+| **CVE-2026-137663** | 中（NGINX 官方） | 丢弃请求体时创建子请求导致释放后使用，未认证攻击者可重启 worker 进程（1.30.9 修复）。默认配置不受影响；在 Ingress 上启用 `mirror-*` 或 `auth-url`（外部认证）注解的部署受影响。 |
+| **CVE-2026-141128** | 中（NGINX 官方） | TLS 1.3 下连接带着挂起的写操作切入 keepalive 状态时段错误，未认证攻击者可重启 worker 进程（1.30.9 修复）。TLS 是默认配置，理论上默认部署受影响，但触发条件苛刻；仅纯 HTTP 监听的部署不受影响。 |
+| **CVE-2026-141132** | 中（NGINX 官方） | 开启 `underscores_in_headers` 并向 FastCGI、SCGI 或 uwsgi 后端代理特制请求时缓冲区溢出（1.30.9 修复）。默认配置不受影响（`enable-underscores-in-headers: false`）；且还需 FastCGI 后端（`backend-protocol: "FCGI"`）。 |
+| **CVE-2026-141133** | 中（NGINX 官方） | `root` 或 `alias` 使用可能含 null 字符的变量时，经 `$document_root` 泄露 worker 未初始化内存（1.30.9 修复）。不受影响：本分支的 `00_drop-alias-root.patch` 从构建中移除了 `root`/`alias` 指令，根本无法配置（上游仅在 `root`/`alias` 使用可能含 null 字符的变量时受影响）。 |
+| **CVE-2026-141135** | 中（NGINX 官方） | HTTP/3 下启用 OCSP 装订（`ssl_stapling`）或客户端证书 OCSP 校验（`ssl_ocsp`）时释放后使用（1.30.9 修复）。非默认路径：controller 模板既不启用 HTTP/3，也不使用上述指令。 |
+| **CVE-2026-141138** | 中（NGINX 官方） | `ngx_http_mp4_module` 处理特制 mp4 文件时缓冲区溢出（1.30.9 修复）。不受影响：本分支未编译 `ngx_http_mp4_module`。 |
 | **CVE-2026-132779** | 中（NGINX 官方） | TLS 1.3 下使用 `ssl_early_data` 时可致 CPU 过度消耗（1.30.8 修复）。默认配置不受影响（`ssl-early-data: false`）；经 ConfigMap、`http-snippet` 或 `server-snippet` 开启的同样受影响，关闭该指令即可缓解。 |
 | **CVE-2026-42945** | 严重 | `ngx_http_rewrite_module` 堆缓冲区溢出（NGINX Rift） |
 | **CVE-2026-15176** | 严重 (9.2) | 请求 URI 被 `rewrite` 修改后再经 `alias` 映射为文件路径时堆缓冲区溢出（1.30.6 修复） |
@@ -262,7 +275,7 @@ Do not file public issues for security vulnerabilities.
 
 ```bash
 helm install ingress-nginx oci://ghcr.io/baranchen/ingress-nginx/charts/ingress-nginx \
-  --set controller.image.tag=v1.30.8
+  --set controller.image.tag=v1.30.9
 ```
 
 > **注意：** Helm Chart OCI 发布尚未就绪。
@@ -270,7 +283,7 @@ helm install ingress-nginx oci://ghcr.io/baranchen/ingress-nginx/charts/ingress-
 > ```bash
 > helm install ingress-nginx charts/ingress-nginx \
 >   --set controller.image.registry=ghcr.io/baranchen/ingress-nginx \
->   --set controller.image.tag=v1.30.8
+>   --set controller.image.tag=v1.30.9
 > ```
 
 ### 使用 kubectl
@@ -288,20 +301,20 @@ cd ingress-nginx
 # 构建 nginx 基础镜像
 cd images/nginx
 docker buildx build --platform linux/amd64,linux/arm64 rootfs \
-  --tag your-registry/ingress-nginx/nginx:v1.30.8 --push
+  --tag your-registry/ingress-nginx/nginx:v1.30.9 --push
 
 # 构建控制器
 cd ../..
-make REGISTRY=your-registry TAG=v1.30.8 release
+make REGISTRY=your-registry TAG=v1.30.9 release
 ```
 
 ## 支持版本
 
 | Ingress-NGINX | Kubernetes | NGINX | Alpine | Helm Chart |
 |---|---|---|---|---|
-| **v1.30.8** | 1.35, 1.34, 1.33 | 1.30.8 | 3.23.3 | — |
+| **v1.30.9** | 1.35, 1.34, 1.33 | 1.30.9 | 3.23.3 | — |
 
-## NGINX 升级要点 (1.27.1 → 1.30.8)
+## NGINX 升级要点 (1.27.1 → 1.30.9)
 
 - **1.27.2** — SSL 证书缓存、`ssl_session_log` 指令
 - **1.27.3** — Upstream 服务器 `resolve` 参数、upstream 块中的 resolver
@@ -315,7 +328,8 @@ make REGISTRY=your-registry TAG=v1.30.8 release
 - **1.30.5** — CVE-2026-90439 修复（HTTP/3）；SSL 连接中一律忽略 QUIC transport parameters 扩展
 - **1.30.6** — CVE-2026-15176 / CVE-2026-93479 / CVE-2026-95101 / CVE-2026-97629 / CVE-2026-97205 修复（alias+rewrite 溢出、字符串表达式溢出、HTTP/3 请求体注入、TLS 会话票据伪造、AIO+SSI 释放后使用）
 - **1.30.7** — CVE-2026-125283 / CVE-2026-123007 / CVE-2026-123633 / CVE-2026-121810 / CVE-2026-123634 / CVE-2026-118899 / CVE-2026-120967 / CVE-2026-123640 修复（try_files+alias 溢出、HTTP/2 流控、HTTP/2 与 HTTP/3 worker_connections 释放后使用、resolver 释放后使用、SSL 请求体死循环、stream SSL 校验与 ssl_preread ClientHello）
-- **1.30.8** — CVE-2026-132779 修复（`ssl_early_data` 下 CPU 过度消耗）；修复 SSL 连接后端时 CPU 空转 — 最新稳定版
+- **1.30.8** — CVE-2026-132779 修复（`ssl_early_data` 下 CPU 过度消耗）；修复 SSL 连接后端时 CPU 空转
+- **1.30.9** — CVE-2026-137663 / CVE-2026-141128 / CVE-2026-141132 / CVE-2026-141133 / CVE-2026-141135 / CVE-2026-141138 修复（丢弃请求体时子请求释放后使用、TLS 1.3 keepalive 段错误、`underscores_in_headers` 配合 FastCGI/SCGI/uwsgi 后端缓冲区溢出、`$document_root` 内存泄露、HTTP/3 + OCSP 释放后使用、mp4 模块缓冲区溢出）— 最新稳定版
 
 ## 使用警告
 

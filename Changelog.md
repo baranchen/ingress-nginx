@@ -2,6 +2,11 @@
 
 All New change are in [Changelog](./changelog)
 
+### 1.30.9 (Community Fork)
+
+* Upgrade NGINX from 1.30.8 to 1.30.9 (stable)
+* Security fixes: CVE-2026-137663, CVE-2026-141128, CVE-2026-141132, CVE-2026-141133, CVE-2026-141135, CVE-2026-141138 (1.30.9)
+
 ### 1.30.8 (Community Fork)
 
 * Upgrade NGINX from 1.30.7 to 1.30.8 (stable)

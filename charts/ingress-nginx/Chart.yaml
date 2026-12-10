@@ -1,9 +1,9 @@
 annotations:
   artifacthub.io/changes: |
-    - "Upgrade NGINX from 1.30.7 to 1.30.8 (security fix: CVE-2026-132779)"
+    - "Upgrade NGINX from 1.30.8 to 1.30.9 (security fixes: CVE-2026-137663, CVE-2026-141128, CVE-2026-141132, CVE-2026-141133, CVE-2026-141135, CVE-2026-141138)"
   artifacthub.io/prerelease: "false"
 apiVersion: v2
-appVersion: 1.30.8
+appVersion: 1.30.9
 description: Ingress controller for Kubernetes using NGINX as a reverse proxy and
   load balancer
 home: https://github.com/baranchen/ingress-nginx
@@ -17,4 +17,4 @@ maintainers:
 name: ingress-nginx
 sources:
 - https://github.com/baranchen/ingress-nginx
-version: 4.30.8
+version: 4.30.9
